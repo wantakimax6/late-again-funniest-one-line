@@ -18,7 +18,7 @@
 // exact, case-insensitive or normalised duplicate, and no other entry
 // uses a revolving door.
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const EXCUSE =
@@ -56,6 +56,49 @@ function checkLine(line: string): void {
   if (line.includes("\n") || line.includes("\r")) {
     throw new Error("Excuse must be a single line.");
   }
+  // Control characters (other than the line breaks already rejected
+  // above) are invisible in the submitted text yet still counted by
+  // the gate, and a stray tab or NUL would reach the judge. Reject
+  // any of them outright instead of trusting the source text.
+  for (const ch of line) {
+    if (ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f) {
+      throw new Error(
+        `Excuse must not contain control character U+${ch
+          .charCodeAt(0)
+          .toString(16)
+          .padStart(4, "0")}.`,
+      );
+    }
+  }
+  // The gate counts characters, and a double space reads as a typo
+  // to the judge while still consuming the budget. The submitted line
+  // uses single spaces throughout, so enforce that here.
+  if (line.includes("  ")) {
+    throw new Error("Excuse must not contain consecutive spaces.");
+  }
+}
+
+// Read the file back and prove the bytes on disk are exactly the line
+// that passed validation. A write that silently truncates, re-encodes
+// or appends a newline would otherwise reach the judge unchecked;
+// this makes the program fail loudly instead of submitting a
+// different text than the one it validated.
+async function verifyWrittenOutput(
+  outputPath: string,
+  expected: string,
+): Promise<void> {
+  const written = await readFile(outputPath, "utf8");
+  if (written !== expected) {
+    throw new Error(
+      `Written output does not match the validated excuse ` +
+        `(${written.length} characters on disk vs ${expected.length} expected).`,
+    );
+  }
+  if (written.length < MIN_CHARS || written.length > MAX_CHARS) {
+    throw new Error(
+      `Written output is ${written.length} characters, outside the ${MIN_CHARS}-${MAX_CHARS} gate.`,
+    );
+  }
 }
 
 async function main(): Promise<void> {
@@ -66,6 +109,7 @@ async function main(): Promise<void> {
 
   await mkdir(outputDir, { recursive: true });
   await writeFile(outputPath, EXCUSE, "utf8");
+  await verifyWrittenOutput(outputPath, EXCUSE);
   console.log(`Wrote ${EXCUSE.length} characters to ${outputPath}`);
 }
 
